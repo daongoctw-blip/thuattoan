@@ -1,1 +1,58 @@
+name: Update Lottery History Stats
 
+on:
+  schedule:
+    - cron: "30 11 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-data:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Validate and sort data/history.json
+        run: |
+          node -e '
+          const fs = require("fs");
+          const path = "data/history.json";
+          if (!fs.existsSync(path)) {
+            console.error("Missing data/history.json");
+            process.exit(1);
+          }
+          const raw = JSON.parse(fs.readFileSync(path, "utf8"));
+          if (!Array.isArray(raw)) {
+            console.error("history.json must be an array");
+            process.exit(1);
+          }
+          const byDate = new Map();
+          for (const item of raw) {
+            if (!item || typeof item.date !== "string" || !Array.isArray(item.numbers)) continue;
+            const cleanNums = [...new Set(
+              item.numbers
+                .map((n) => String(n).replace(/\D/g, "").slice(-2).padStart(2, "0"))
+                .filter((n) => /^\d{2}$/.test(n))
+            )];
+            byDate.set(item.date.trim(), { date: item.date.trim(), numbers: cleanNums });
+          }
+          const sorted = [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date));
+          fs.writeFileSync(path, JSON.stringify(sorted, null, 2) + "\n", "utf8");
+          console.log("Validated entries:", sorted.length);
+          '
+
+      - name: Commit changes if updated
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/history.json
+          git diff --staged --quiet || git commit -m "chore: update data/history.json"
+          git push
